@@ -227,7 +227,7 @@ async function runSchools(message, sender) {
       say({ type: 'schools-progress', stage: 'reviews', step: i + 1, total: schools.length, name: s.name });
       const r = (await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readReviews, args: [{ auditId: job.runId, fid: s.fid, lang: 'uk', total: s.reviewCount || null, max: Math.min(Number(job.maxReviews) || 100, 1000) }] }))[0].result;
       const reviews = (r && r.reviews || []).slice(0, Math.min(Number(job.maxReviews) || 100, 1000));
-      if (!reviews.length && r && r.debug && (r.debug.status === 429 || /sorry/.test(r.debug.head || ''))) throw new Error('rate');
+      if (!reviews.length && r && r.debug && (r.debug.status === 429 || r.debug.status === 403 || /sorry/.test(r.debug.head || ''))) throw new Error('rate');
       await post({ kind: 'reviews', placeId: s.fid, reviews, debug: i === 0 ? r && r.debug : undefined });
       await wait(1500, 3000);
       if ((i + 1) % 25 === 0) await wait(15000, 25000);
