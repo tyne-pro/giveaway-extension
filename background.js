@@ -192,6 +192,58 @@ async function runLeads(message, sender) {
 }
 const leadsBeats = new Map();
 
+// Driving-school rating (admin only): the cabinet's admin page sends the city grid; the worker collects the
+// schools like the company base does, then reads each school's newest reviews, and posts each part as it is ready.
+async function runSchools(message, sender) {
+  const cabinetTab = sender.tab && sender.tab.id;
+  const origin = originOf(sender.tab && sender.tab.url);
+  if (!CABINETS.some((re) => re.test(origin))) return;
+  const job = message.job || {};
+  if (!/^[0-9a-f-]{36}$/i.test(job.runId) || busy.has(job.runId)) return;
+  busy.add(job.runId);
+  const say = (m) => tell(cabinetTab, { runId: job.runId, ...m });
+  const post = (body) => fetch(`${origin}/api/public/pdr/schools/ingest`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: message.token, runId: job.runId, ...body }) });
+  const wait = (min, max) => new Promise((r) => setTimeout(r, min + Math.random() * (max - min)));
+  let mapsTab = null;
+  try {
+    const first = (job.cells || [])[0];
+    say({ type: 'schools-progress', stage: 'open' });
+    mapsTab = await chrome.tabs.create({ url: first ? `${MAPS}/@${first.lat},${first.lng},13z?hl=uk` : `${MAPS}?hl=uk`, active: false });
+    await waitLoaded(mapsTab.id);
+    await wait(1500, 2000);
+    const tab = await chrome.tabs.get(mapsTab.id);
+    if (!/^https:\/\/www\.google\.com\//.test(tab.url || '')) { await chrome.tabs.update(mapsTab.id, { active: true }); mapsTab = null; throw new Error('consent'); }
+    // 1. the list
+    say({ type: 'schools-progress', stage: 'list' });
+    const got = (await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: collectLeads, args: [{ runId: job.runId, queries: (job.queries || ['автошкола']).slice(0, 3), place: String(job.place || ''), cells: (job.cells || []).slice(0, 36), maxRows: Math.min(Number(job.maxRows) || 600, 1500), maxRequests: 400, lang: 'uk' }] }))[0].result;
+    if (!got || got.error) { if (got && got.error === 'captcha') { await chrome.tabs.update(mapsTab.id, { active: true }); mapsTab = null; } throw new Error(got ? got.error : 'no_result'); }
+    const res = await post({ kind: 'list', items: got.items, debug: got.debug });
+    if (!res.ok) throw new Error(`ingest_${res.status}`);
+    const ids = new Set((await res.json()).schools || []);
+    const schools = got.items.filter((x) => x.fid && ids.has(x.fid));
+    // 2. reviews, school by school, with pauses like a person reading
+    for (let i = 0; i < schools.length; i++) {
+      const s = schools[i];
+      say({ type: 'schools-progress', stage: 'reviews', step: i + 1, total: schools.length, name: s.name });
+      const r = (await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readReviews, args: [{ auditId: job.runId, fid: s.fid, lang: 'uk', total: s.reviewCount || null, max: Math.min(Number(job.maxReviews) || 100, 1000) }] }))[0].result;
+      const reviews = (r && r.reviews || []).slice(0, Math.min(Number(job.maxReviews) || 100, 1000));
+      if (!reviews.length && r && r.debug && (r.debug.status === 429 || /sorry/.test(r.debug.head || ''))) throw new Error('rate');
+      await post({ kind: 'reviews', placeId: s.fid, reviews, debug: i === 0 ? r && r.debug : undefined });
+      await wait(1500, 3000);
+      if ((i + 1) % 25 === 0) await wait(15000, 25000);
+    }
+    await post({ kind: 'done' });
+    say({ type: 'schools-done', found: schools.length });
+  } catch (error) {
+    const code = String(error && error.message || error).slice(0, 60);
+    post({ kind: 'error', error: code }).catch(() => {});
+    say({ type: 'schools-error', code });
+  } finally {
+    busy.delete(job.runId);
+    if (mapsTab) chrome.tabs.remove(mapsTab.id).catch(() => {});
+  }
+}
+
 // Progress from the Maps tab goes on to the cabinet page; the messages also keep this worker awake
 const progressTargets = new Map();
 chrome.runtime.onMessage.addListener((message, sender) => {
@@ -204,6 +256,9 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   } else if (message.type === 'leads-collect' && sender.tab && message.job) {
     progressTargets.set(message.job.runId, sender.tab.id);
     runLeads(message, sender).finally(() => progressTargets.delete(message.job.runId));
+  } else if (message.type === 'schools-collect' && sender.tab && message.job) {
+    progressTargets.set(message.job.runId, sender.tab.id);
+    runSchools(message, sender).finally(() => progressTargets.delete(message.job.runId));
   } else if (message.type === 'leads-progress' && sender.tab && /^https:\/\/www\.google\.com\//.test(sender.tab.url || '')) {
     tell(progressTargets.get(message.runId), message);
     const beat = leadsBeats.get(message.runId);
@@ -284,7 +339,7 @@ async function readReviews(opts) {
   let token = '';
   const rid = Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
   try {
-    for (let page = 0; page < 50 && reviews.length < 1000; page++) {
+    for (let page = 0; page < 50 && reviews.length < (opts.max || 1000); page++) {
       const pb = `!1m6!1s${encodeURIComponent(opts.fid)}!6m4!4m1!1e1!4m1!1e3!2m2!1i20!2s${encodeURIComponent(token)}!5m2!1s${rid}!7e81!8m9!2b1!3b1!5b1!7b1!12m4!1b1!2b1!4m1!1e1!11m0!13m1!1e1`;
       const res = await fetch(`/maps/rpc/listugcposts?authuser=0&hl=${opts.lang}&pb=${pb}`, { credentials: 'include' });
       const text = await res.text();

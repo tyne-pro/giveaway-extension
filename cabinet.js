@@ -13,6 +13,10 @@
       chrome.runtime.sendMessage({ type: 'leads-collect', job: data.job, token: String(data.token || '') });
       return;
     }
+    if (data.cmd === 'schools-collect' && data.job && typeof data.job === 'object') {
+      chrome.runtime.sendMessage({ type: 'schools-collect', job: data.job, token: String(data.token || '') });
+      return;
+    }
     if (data.cmd === 'gbp-collect') {
       chrome.runtime.sendMessage({
         type: 'gbp-collect',
@@ -27,7 +31,7 @@
   });
   // progress and errors from the background worker back to the page
   chrome.runtime.onMessage.addListener((message) => {
-    if (message && typeof message.type === 'string' && /^(gbp|leads)-/.test(message.type)) {
+    if (message && typeof message.type === 'string' && /^(gbp|leads|schools)-/.test(message.type)) {
       window.postMessage({ source: 'tyne-ext', ...message }, window.location.origin);
     }
   });
