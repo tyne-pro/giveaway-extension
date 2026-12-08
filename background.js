@@ -393,17 +393,17 @@ async function readReviewsDom(opts) {
   const tab = await until(() => [...document.querySelectorAll('button[role="tab"]')].find((b) => /відгук|отзыв|review/i.test(`${b.getAttribute('aria-label') || ''} ${b.textContent}`)));
   if (!tab) return { reviews: [], debug: { ...debug, step: 'no_tab', tabs: document.querySelectorAll('button[role="tab"]').length } };
   tab.click();
-  const first = await until(() => document.querySelector('[data-review-id]'));
-  if (!first) return { reviews: [], debug: { ...debug, step: 'no_cards' } };
-  // newest first
+  const cards = () => [...document.querySelectorAll('[data-review-id]')].filter((el) => !el.parentElement.closest('[data-review-id]'));
+  // the Overview tab already holds review snippets, so wait for the reviews tab's own sort button
+  // (labelled with the current order, «Найбільш релевантні»), not for any review card
+  const findSort = () => [...document.querySelectorAll('button[aria-haspopup="true"]')].find((b) => /релевант|relevant|найнов|newest|сортув|сортир|sort/i.test(`${b.getAttribute('aria-label') || ''} ${b.textContent}`));
+  const sortBtn = await until(findSort, 8000);
   try {
-    // the sort button is labelled with the current order («Найбільш релевантні»)
-    const sortBtn = [...document.querySelectorAll('button[aria-haspopup="true"]')].find((b) => /релевант|relevant|найнов|newest|сортув|сортир|sort/i.test(`${b.getAttribute('aria-label') || ''} ${b.textContent}`));
     if (sortBtn) { sortBtn.click(); const item = await until(() => [...document.querySelectorAll('[role="menuitemradio"],[role="menuitem"]')].find((m) => /найнов|нові|новые|newest/i.test(m.textContent)), 3000); if (item) { item.click(); await sleep(1500); debug.sorted = true; } }
   } catch { /* keep the default order */ }
-  const findBox = () => { let el = document.querySelector('[data-review-id]'); while (el && el !== document.body) { const st = getComputedStyle(el); if (/(auto|scroll)/.test(st.overflowY) && el.scrollHeight > el.clientHeight) return el; el = el.parentElement; } return null; };
+  if (!await until(() => cards().length)) return { reviews: [], debug: { ...debug, step: 'no_cards' } };
+  const findBox = () => { let el = cards()[0]; while (el && el !== document.body) { const st = getComputedStyle(el); if (/(auto|scroll)/.test(st.overflowY) && el.scrollHeight > el.clientHeight) return el; el = el.parentElement; } return null; };
   let box = findBox();
-  const cards = () => [...document.querySelectorAll('[data-review-id]')].filter((el) => !el.parentElement.closest('[data-review-id]'));
   let last = 0, still = 0;
   for (let k = 0; k < 40 && cards().length < opts.max && still < 4; k++) {
     if (!box || !box.isConnected || box.scrollHeight <= box.clientHeight) box = findBox();
