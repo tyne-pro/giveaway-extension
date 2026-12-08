@@ -521,3 +521,46 @@ async function collectLeads(opts) {
   if (!items.length && debug.errors) return { error: 'maps_failed', debug };
   return { items: items.slice(0, opts.maxRows), debug };
 }
+
+// ---------------------------------------------------------------------------------------------
+// Self-update for an unpacked install. Chrome reads an unpacked extension's files from disk, so when
+// scripts/tyne-ext-sync.sh puts a newer version into the folder, manifest.json on disk is newer than the
+// one running. The worker then reloads itself, but only when nothing is running: no collection in this
+// worker and no giveaway page open. Otherwise it shows "↑" on the icon and tries again later.
+const newerVersion = (a, b) => {
+  const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  }
+  return false;
+};
+async function diskVersion() {
+  try {
+    const res = await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' });
+    return (await res.json()).version;
+  } catch { return null; }
+}
+async function checkSelfUpdate() {
+  const self = await chrome.management.getSelf().catch(() => null);
+  if (!self || self.installType !== 'development') return;
+  const running = chrome.runtime.getManifest().version;
+  const disk = await diskVersion();
+  if (!disk || !newerVersion(disk, running)) { chrome.action.setBadgeText({ text: '' }); return; }
+  const pages = await chrome.tabs.query({ url: chrome.runtime.getURL('*') }).catch(() => []);
+  if (busy.size || pages.length) {
+    chrome.action.setBadgeBackgroundColor({ color: '#f0a33a' });
+    chrome.action.setBadgeText({ text: '↑' });
+    chrome.action.setTitle({ title: `tyne.pro ${running} → ${disk}: оновиться, коли завершиться збір` });
+    return;
+  }
+  chrome.runtime.reload();
+}
+chrome.alarms.create('tyne-self-update', { periodInMinutes: 1 });
+chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === 'tyne-self-update') checkSelfUpdate(); });
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (message && message.type === 'update-status') {
+    diskVersion().then((disk) => reply({ running: chrome.runtime.getManifest().version, disk, busy: busy.size }));
+    return true;
+  }
+  if (message && message.type === 'update-now') chrome.runtime.reload();
+});

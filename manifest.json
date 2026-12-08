@@ -2,13 +2,14 @@
   "manifest_version": 3,
   "name": "tyne.pro",
   "short_name": "tyne.pro",
-  "version": "2.3.5",
+  "version": "2.3.6",
   "description": "Інструменти кабінету tyne.pro у вашому браузері: розіграш у коментарях Instagram, аудит бізнесу та база компаній з Google Карт. Дані читаються з вашої сесії і йдуть лише у ваш кабінет.",
   "permissions": [
     "cookies",
     "activeTab",
     "tabs",
-    "scripting"
+    "scripting",
+    "alarms"
   ],
   "host_permissions": [
     "https://www.instagram.com/*",

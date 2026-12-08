@@ -35,10 +35,10 @@
 
 Архів для завантаження лежить на сайті: `https://cp.tyne.pro/downloads/tyne-giveaway-extension.zip`. Його вміст збігається з файлами цього репозиторію.
 
-- Версія **2.3.5**, SHA-256 архіву:
-  `e6b71428c866a2e0a8c50431c3fb9da9720ab44027cae6187eeca90aa17c6f82`
+- Версія **2.3.6**, SHA-256 архіву:
+  `4e04c048f0a0abff6e675e79066ee8eab1d0e1c70da76ee852d334de04de7e4c`
 - Перевірити на Mac: `shasum -a 256 tyne-giveaway-extension.zip`, у Windows: `certutil -hashfile tyne-giveaway-extension.zip SHA256`. Рядок має збігтися з наведеним вище.
-- [Звіт VirusTotal](https://www.virustotal.com/gui/file/e6b71428c866a2e0a8c50431c3fb9da9720ab44027cae6187eeca90aa17c6f82): на 19.11.2026 загрозу знайшли 0 з 61 антивірусів. Звіт можна відкрити й самостійно: на virustotal.com вставте SHA-256 у пошук.
+- [Звіт VirusTotal](https://www.virustotal.com/gui/file/4e04c048f0a0abff6e675e79066ee8eab1d0e1c70da76ee852d334de04de7e4c): на 19.11.2026 загрозу знайшли 0 з 61 антивірусів. Звіт можна відкрити й самостійно: на virustotal.com вставте SHA-256 у пошук.
 
 ## Встановлення
 
@@ -70,7 +70,7 @@ The official extension of [tyne.pro](https://tyne.pro/en/tools/instagram-giveawa
 
 **Verify the zip**
 
-The zip is at `https://cp.tyne.pro/downloads/tyne-giveaway-extension.zip`; its contents match the files in this repository. Version 2.3.5, SHA-256 `e6b71428c866a2e0a8c50431c3fb9da9720ab44027cae6187eeca90aa17c6f82`. [VirusTotal report](https://www.virustotal.com/gui/file/e6b71428c866a2e0a8c50431c3fb9da9720ab44027cae6187eeca90aa17c6f82): as of 19 Nov 2026, flagged by 0 of 61 antivirus engines.
+The zip is at `https://cp.tyne.pro/downloads/tyne-giveaway-extension.zip`; its contents match the files in this repository. Version 2.3.6, SHA-256 `4e04c048f0a0abff6e675e79066ee8eab1d0e1c70da76ee852d334de04de7e4c`. [VirusTotal report](https://www.virustotal.com/gui/file/4e04c048f0a0abff6e675e79066ee8eab1d0e1c70da76ee852d334de04de7e4c): as of 19 Nov 2026, flagged by 0 of 61 antivirus engines.
 
 **Install**: unzip, open `chrome://extensions`, turn on Developer mode, click Load unpacked and pick the folder.
 

@@ -8,3 +8,11 @@ document.getElementById('giveaway').addEventListener('click', async () => {
 document.getElementById('gbp').addEventListener('click', () => open('https://cp.tyne.pro/tools/gbp'));
 document.getElementById('leads').addEventListener('click', () => open('https://cp.tyne.pro/tools/leads'));
 document.getElementById('cabinet').addEventListener('click', () => open('https://cp.tyne.pro/user'));
+// A newer version is already in the folder (unpacked install): offer to reload now.
+chrome.runtime.sendMessage({ type: 'update-status' }, (s) => {
+  if (chrome.runtime.lastError || !s || !s.disk || s.disk === s.running) return;
+  const button = document.getElementById('update');
+  document.getElementById('update-info').textContent = `${s.running} → ${s.disk}${s.busy ? ' · зараз іде збір, він перерветься' : ''}`;
+  button.hidden = false;
+  button.addEventListener('click', () => chrome.runtime.sendMessage({ type: 'update-now' }));
+});

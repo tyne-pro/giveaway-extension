@@ -12,6 +12,8 @@
     button:hover { border-color: var(--accent); }
     button strong { display: block; font-size: 13px; }
     button span { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+    [hidden] { display: none !important; }
+    #update { border-color: var(--accent); }
     p { margin: 10px 0 0; color: var(--muted); font-size: 11px; }
   </style>
 </head>
@@ -21,6 +23,7 @@
   <button id="gbp"><strong>Аудит бізнесу в Google</strong><span>Відкрити інструмент у кабінеті</span></button>
   <button id="leads"><strong>База компаній з Google Карт</strong><span>Зібрати компанії за нішею та містом</span></button>
   <button id="cabinet"><strong>Кабінет</strong><span>Усі інструменти</span></button>
+  <button id="update" hidden><strong>Оновити розширення</strong><span id="update-info"></span></button>
   <p>Дані читаються з вашої сесії в браузері й надсилаються лише у ваш кабінет.</p>
   <script src="menu.js"></script>
 </body>
