@@ -222,13 +222,29 @@ async function runSchools(message, sender) {
     const ids = new Set((await res.json()).schools || []);
     const schools = got.items.filter((x) => x.fid && ids.has(x.fid));
     // 2. reviews, school by school, with pauses like a person reading
+    let rpcRefused = false, emptyInRow = 0;
     for (let i = 0; i < schools.length; i++) {
       const s = schools[i];
       say({ type: 'schools-progress', stage: 'reviews', step: i + 1, total: schools.length, name: s.name });
-      const r = (await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readReviews, args: [{ auditId: job.runId, fid: s.fid, lang: 'uk', total: s.reviewCount || null, max: Math.min(Number(job.maxReviews) || 100, 1000) }] }))[0].result;
-      const reviews = (r && r.reviews || []).slice(0, Math.min(Number(job.maxReviews) || 100, 1000));
-      if (!reviews.length && r && r.debug && (r.debug.status === 429 || r.debug.status === 403 || /sorry/.test(r.debug.head || ''))) throw new Error('rate');
-      await post({ kind: 'reviews', placeId: s.fid, reviews, debug: i === 0 ? r && r.debug : undefined });
+      const max = Math.min(Number(job.maxReviews) || 100, 1000);
+      let r = null;
+      // the fast way (Maps' own reviews feed) until Google refuses it once, then the reviews tab of the place page
+      if (!rpcRefused) {
+        r = (await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readReviews, args: [{ auditId: job.runId, fid: s.fid, lang: 'uk', total: s.reviewCount || null, max }] }))[0].result;
+        if (r && r.debug && r.debug.status === 403 && !(r.reviews || []).length) rpcRefused = true;
+      }
+      if (rpcRefused && s.reviewCount && s.placeId) {
+        await chrome.tabs.update(tab.id, { url: `${MAPS}/place/?q=place_id:${encodeURIComponent(s.placeId)}&hl=uk` });
+        await waitLoaded(tab.id);
+        await wait(1200, 1800);
+        r = (await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readReviewsDom, args: [{ max: Math.min(max, 60) }] }))[0].result;
+        if (r && r.debug && r.debug.captcha) { await chrome.tabs.update(tab.id, { active: true }); mapsTab = null; throw new Error('captcha'); }
+      }
+      const reviews = (r && r.reviews || []).slice(0, max);
+      if (!reviews.length && r && r.debug && (r.debug.status === 429 || /sorry/.test(r.debug.head || ''))) throw new Error('rate');
+      if (s.reviewCount && !reviews.length) emptyInRow++; else emptyInRow = 0;
+      if (emptyInRow >= 8) throw new Error('reviews_blocked');
+      await post({ kind: 'reviews', placeId: s.fid, reviews, debug: i < 2 ? r && r.debug : undefined });
       await wait(1500, 3000);
       if ((i + 1) % 25 === 0) await wait(15000, 25000);
     }
@@ -368,6 +384,55 @@ async function readReviews(opts) {
 }
 
 /** Company base: every query in every cell, page by page (20 a page, about 240 per search at most). Parses in the tab. */
+/** Reviews read from the place page itself: opens the «Відгуки» tab, sorts by newest, scrolls and parses the cards. Slower, but it is what a person sees. */
+async function readReviewsDom(opts) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const debug = { mode: 'dom' };
+  if (/\/sorry\/|recaptcha/i.test(location.href) || document.querySelector('iframe[src*="recaptcha"]')) return { reviews: [], debug: { ...debug, captcha: true } };
+  const until = async (fn, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = fn(); if (v) return v; await sleep(250); } return null; };
+  const tab = await until(() => [...document.querySelectorAll('button[role="tab"]')].find((b) => /відгук|отзыв|review/i.test(`${b.getAttribute('aria-label') || ''} ${b.textContent}`)));
+  if (!tab) return { reviews: [], debug: { ...debug, step: 'no_tab', tabs: document.querySelectorAll('button[role="tab"]').length } };
+  tab.click();
+  const first = await until(() => document.querySelector('[data-review-id]'));
+  if (!first) return { reviews: [], debug: { ...debug, step: 'no_cards' } };
+  // newest first
+  try {
+    // the sort button is labelled with the current order («Найбільш релевантні»)
+    const sortBtn = [...document.querySelectorAll('button[aria-haspopup="true"]')].find((b) => /релевант|relevant|найнов|newest|сортув|сортир|sort/i.test(`${b.getAttribute('aria-label') || ''} ${b.textContent}`));
+    if (sortBtn) { sortBtn.click(); const item = await until(() => [...document.querySelectorAll('[role="menuitemradio"],[role="menuitem"]')].find((m) => /найнов|нові|новые|newest/i.test(m.textContent)), 3000); if (item) { item.click(); await sleep(1500); debug.sorted = true; } }
+  } catch { /* keep the default order */ }
+  const findBox = () => { let el = document.querySelector('[data-review-id]'); while (el && el !== document.body) { const st = getComputedStyle(el); if (/(auto|scroll)/.test(st.overflowY) && el.scrollHeight > el.clientHeight) return el; el = el.parentElement; } return null; };
+  let box = findBox();
+  const cards = () => [...document.querySelectorAll('[data-review-id]')].filter((el) => !el.parentElement.closest('[data-review-id]'));
+  let last = 0, still = 0;
+  for (let k = 0; k < 40 && cards().length < opts.max && still < 4; k++) {
+    if (!box || !box.isConnected || box.scrollHeight <= box.clientHeight) box = findBox();
+    if (box) box.scrollTop = box.scrollHeight; else cards().at(-1)?.scrollIntoView();
+    await sleep(1100 + Math.random() * 600);
+    const n = cards().length; still = n === last ? still + 1 : 0; last = n;
+  }
+  for (const b of document.querySelectorAll('[data-review-id] button[aria-expanded="false"], [data-review-id] button')) if (/^(більше|ещё|еще|more)$/i.test(b.textContent.trim())) b.click();
+  await sleep(400);
+  const UNIT = [[/хвилин|минут|minute/, 6e4], [/годин|час|hour/, 36e5], [/тижн|тиждень|недел|week/, 6048e5], [/місяц|месяц|month/, 2592e6], [/рік|роки|років|год|лет|year/, 31536e6], [/день|дні|днів|дня|дней|day/, 864e5]];
+  const when = (t) => { const m = t.match(/(?:(\d+)\s+)?([^\d\s]+)\s+(тому|назад|ago)/i); if (!m) return 0; const n = Number(m[1] || 1); const u = UNIT.find(([re]) => re.test(m[2])); return u ? Date.now() - n * u[1] : 0; };
+  const reviews = [];
+  for (const el of cards().slice(0, opts.max)) {
+    const starsEl = el.querySelector('.kvMYJc[aria-label]') || [...el.querySelectorAll('[role="img"][aria-label]')].find((x) => /зір|звёзд|звезд|star/i.test(x.getAttribute('aria-label')));
+    const rating = Number(((starsEl && starsEl.getAttribute('aria-label')) || '').match(/\d/)?.[0] || (el.textContent.match(/\b([1-5])\/5\b/) || [])[1] || 0);
+    if (!rating) continue;
+    // own text and date come before the «Відповідь власника» heading, the owner's reply after it
+    const head = [...el.querySelectorAll('span,div')].find((x) => /^(відповідь власника|ответ владельца|response from the owner)/i.test(x.textContent.trim()) && x.children.length < 3);
+    const before = (x) => !head || (head.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_PRECEDING);
+    const texts = [...el.querySelectorAll('.wiI7pd')];
+    const own = texts.find(before);
+    const rep = head && texts.find((x) => !before(x));
+    const dateEl = el.querySelector('.rsqaWe') || [...el.querySelectorAll('span')].find((x) => before(x) && /(тому|назад|ago)\s*$/i.test(x.textContent.trim()) && x.textContent.length < 40);
+    reviews.push({ id: el.getAttribute('data-review-id'), rating, text: own ? own.textContent.trim() : '', time: dateEl ? when(dateEl.textContent) : 0, author: el.getAttribute('aria-label') || '', reply: rep ? rep.textContent.trim() : undefined });
+  }
+  debug.read = reviews.length; debug.cards = cards().length;
+  return { reviews, debug };
+}
+
 async function collectLeads(opts) {
   const g = (a, ...path) => { for (const i of path) { if (!Array.isArray(a)) return undefined; a = a[i]; } return a; };
   const str = (v) => (typeof v === 'string' ? v : undefined);
