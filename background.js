@@ -208,15 +208,18 @@ async function runSchools(message, sender) {
   try {
     const first = (job.cells || [])[0];
     say({ type: 'schools-progress', stage: 'open' });
-    mapsTab = await chrome.tabs.create({ url: first ? `${MAPS}/@${first.lat},${first.lng},13z?hl=uk` : `${MAPS}?hl=uk`, active: false });
+    // its own small window, not a background tab: Chrome does not render hidden tabs, and Maps loads
+    // more reviews only while the list is rendered
+    const win = await chrome.windows.create({ url: first ? `${MAPS}/@${first.lat},${first.lng},13z?hl=uk` : `${MAPS}?hl=uk`, focused: false, state: 'normal', width: 520, height: 900, left: 0, top: 0 });
+    mapsTab = win.tabs[0];
     await waitLoaded(mapsTab.id);
     await wait(1500, 2000);
     const tab = await chrome.tabs.get(mapsTab.id);
-    if (!/^https:\/\/www\.google\.com\//.test(tab.url || '')) { await chrome.tabs.update(mapsTab.id, { active: true }); mapsTab = null; throw new Error('consent'); }
+    if (!/^https:\/\/www\.google\.com\//.test(tab.url || '')) { await chrome.windows.update(mapsTab.windowId, { focused: true }).catch(() => {}); mapsTab = null; throw new Error('consent'); }
     // 1. the list
     say({ type: 'schools-progress', stage: 'list' });
     const got = (await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: collectLeads, args: [{ runId: job.runId, queries: (job.queries || ['автошкола']).slice(0, 3), place: String(job.place || ''), cells: (job.cells || []).slice(0, 36), maxRows: Math.min(Number(job.maxRows) || 600, 1500), maxRequests: 400, lang: 'uk' }] }))[0].result;
-    if (!got || got.error) { if (got && got.error === 'captcha') { await chrome.tabs.update(mapsTab.id, { active: true }); mapsTab = null; } throw new Error(got ? got.error : 'no_result'); }
+    if (!got || got.error) { if (got && got.error === 'captcha') { await chrome.windows.update(mapsTab.windowId, { focused: true }).catch(() => {}); mapsTab = null; } throw new Error(got ? got.error : 'no_result'); }
     const res = await post({ kind: 'list', items: got.items, debug: got.debug });
     if (!res.ok) throw new Error(`ingest_${res.status}`);
     const ids = new Set((await res.json()).schools || []);
@@ -237,8 +240,8 @@ async function runSchools(message, sender) {
         await chrome.tabs.update(tab.id, { url: `${MAPS}/place/?q=place_id:${encodeURIComponent(s.placeId)}&hl=uk` });
         await waitLoaded(tab.id);
         await wait(1200, 1800);
-        r = (await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readReviewsDom, args: [{ max: Math.min(max, 60) }] }))[0].result;
-        if (r && r.debug && r.debug.captcha) { await chrome.tabs.update(tab.id, { active: true }); mapsTab = null; throw new Error('captcha'); }
+        r = (await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readReviewsDom, args: [{ max: Math.min(max, 40) }] }))[0].result;
+        if (r && r.debug && r.debug.captcha) { await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {}); mapsTab = null; throw new Error('captcha'); }
       }
       const reviews = (r && r.reviews || []).slice(0, max);
       if (!reviews.length && r && r.debug && (r.debug.status === 429 || /sorry/.test(r.debug.head || ''))) throw new Error('rate');
@@ -407,12 +410,17 @@ async function readReviewsDom(opts) {
   let last = 0, still = 0;
   for (let k = 0; k < 40 && cards().length < opts.max && still < 4; k++) {
     if (!box || !box.isConnected || box.scrollHeight <= box.clientHeight) box = findBox();
-    if (box) box.scrollTop = box.scrollHeight; else cards().at(-1)?.scrollIntoView();
+    if (box) { box.scrollTop = box.scrollHeight; box.dispatchEvent(new Event('scroll')); box.dispatchEvent(new WheelEvent('wheel', { deltaY: 800, bubbles: true })); }
+    cards().at(-1)?.scrollIntoView({ block: 'end' });
+    debug.steps = k + 1;
     await sleep(1100 + Math.random() * 600);
     const n = cards().length; still = n === last ? still + 1 : 0; last = n;
   }
-  for (const b of document.querySelectorAll('[data-review-id] button[aria-expanded="false"], [data-review-id] button')) if (/^(більше|ещё|еще|more)$/i.test(b.textContent.trim())) b.click();
-  await sleep(400);
+  // expand cut texts («Більше»), then wait until no collapsed one is left
+  const collapsed = () => [...document.querySelectorAll('[data-review-id] button')].filter((b) => b.getAttribute('aria-expanded') !== 'true' && (b.classList.contains('w8nwRe') || /^(більше|ещё|еще|more)$/i.test(b.textContent.trim()) || /показати більше|показать больше|see more/i.test(b.getAttribute('aria-label') || '')));
+  for (const b of collapsed()) b.click();
+  for (let t = 0; t < 6 && collapsed().length; t++) await sleep(250);
+  debug.collapsed = collapsed().length;
   const UNIT = [[/хвилин|минут|minute/, 6e4], [/годин|час|hour/, 36e5], [/тижн|тиждень|недел|week/, 6048e5], [/місяц|месяц|month/, 2592e6], [/рік|роки|років|год|лет|year/, 31536e6], [/день|дні|днів|дня|дней|day/, 864e5]];
   const when = (t) => { const m = t.match(/(?:(\d+)\s+)?([^\d\s]+)\s+(тому|назад|ago)/i); if (!m) return 0; const n = Number(m[1] || 1); const u = UNIT.find(([re]) => re.test(m[2])); return u ? Date.now() - n * u[1] : 0; };
   const reviews = [];
@@ -429,7 +437,7 @@ async function readReviewsDom(opts) {
     const dateEl = el.querySelector('.rsqaWe') || [...el.querySelectorAll('span')].find((x) => before(x) && /(тому|назад|ago)\s*$/i.test(x.textContent.trim()) && x.textContent.length < 40);
     reviews.push({ id: el.getAttribute('data-review-id'), rating, text: own ? own.textContent.trim() : '', time: dateEl ? when(dateEl.textContent) : 0, author: el.getAttribute('aria-label') || '', reply: rep ? rep.textContent.trim() : undefined });
   }
-  debug.read = reviews.length; debug.cards = cards().length;
+  debug.read = reviews.length; debug.cards = cards().length; debug.hidden = document.hidden;
   return { reviews, debug };
 }
 
